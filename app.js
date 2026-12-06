@@ -1,4 +1,4 @@
-import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.5";
+import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.6";
 
 const WIDTH = 480;
 const HEIGHT = 720;
@@ -487,29 +487,41 @@ $("cliForm").addEventListener("submit", async (e) => {
   await sendLine(cmd);
 });
 
-// USB Flasher via esptool-js (GitHub direct download only)
+// USB Flasher via esptool-js (dynamically fetched from robot-software-lab/inkframe-releases)
+const RELEASE_BASES = [
+  "https://raw.githubusercontent.com/robot-software-lab/inkframe-releases/main/usb",
+  "https://cdn.jsdelivr.net/gh/robot-software-lab/inkframe-releases@main/usb",
+];
 let firmwareManifest = null;
+let activeReleaseBase = RELEASE_BASES[0];
 
 async function loadFirmwareManifest() {
   const sel = $("fwVersionSelect");
   const notes = $("fwReleaseNotes");
-  try {
-    const resp = await fetch(`firmware/manifest.json?t=${Date.now()}`);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    firmwareManifest = await resp.json();
-    const list = firmwareManifest.releases || [];
-    if (!list.length) throw new Error("暂无可用固件版本");
-    sel.innerHTML = list
-      .map((r) => `<option value="${r.version}">${r.version} (${r.date}) · ${r.chip}</option>`)
-      .join("");
-    sel.value = firmwareManifest.latest || list[0].version;
-    updateSelectedReleaseNotes();
-    $("btnStartFlash").disabled = !("serial" in navigator);
-  } catch (e) {
-    sel.innerHTML = `<option value="">加载失败: ${e.message}</option>`;
-    notes.textContent = "无法获取 GitHub 固件列表，请刷新页面重试";
-    $("btnStartFlash").disabled = true;
+  let lastErr = null;
+  for (const base of RELEASE_BASES) {
+    try {
+      const resp = await fetch(`${base}/manifest.json?t=${Date.now()}`);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      const list = data.releases || [];
+      if (!list.length) throw new Error("暂无可用固件版本");
+      firmwareManifest = data;
+      activeReleaseBase = base;
+      sel.innerHTML = list
+        .map((r) => `<option value="${r.version}">${r.version} (${r.date}) · ${r.chip}</option>`)
+        .join("");
+      sel.value = firmwareManifest.latest || list[0].version;
+      updateSelectedReleaseNotes();
+      $("btnStartFlash").disabled = !("serial" in navigator);
+      return;
+    } catch (e) {
+      lastErr = e;
+    }
   }
+  sel.innerHTML = `<option value="">加载失败: ${lastErr ? lastErr.message : "网络错误"}</option>`;
+  notes.textContent = "无法从 GitHub inkframe-releases 获取固件列表，请检查网络后刷新重试";
+  $("btnStartFlash").disabled = true;
 }
 
 function updateSelectedReleaseNotes() {
@@ -554,8 +566,9 @@ $("btnStartFlash").addEventListener("click", async () => {
   try {
     const fileArray = [];
     for (const part of rel.parts) {
-      logTerm.writeLine(`[GitHub] 下载 ${part.name} (0x${part.address.toString(16)}) <- ${part.path}`);
-      const r = await fetch(part.path);
+      const url = /^https?:\/\//.test(part.path) ? part.path : `${activeReleaseBase}/${part.path}`;
+      logTerm.writeLine(`[GitHub] 下载 ${part.name} (0x${part.address.toString(16)}) <- ${url}`);
+      const r = await fetch(url);
       if (!r.ok) throw new Error(`下载 ${part.path} 失败 (HTTP ${r.status})`);
       const buf = new Uint8Array(await r.arrayBuffer());
       logTerm.writeLine(`[GitHub] 已下载 ${part.name}: ${buf.length} bytes`);
