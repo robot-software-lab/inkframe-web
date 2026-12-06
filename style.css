@@ -289,7 +289,18 @@ input[type="text"], input[type="password"], select {
   background: #faf9f5;
 }
 .album-item.active-photo { border-color: var(--accent); background: #eff6ff; }
-.album-meta strong { display: block; font-size: 0.94rem; }
+.album-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.album-thumb {
+  width: 48px;
+  height: 72px;
+  flex: 0 0 48px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #ebe8df;
+  image-rendering: pixelated;
+}
+.album-meta { min-width: 0; }
+.album-meta strong { display: block; font-size: 0.92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .album-meta small { color: var(--muted); font-size: 0.8rem; }
 
 .action-grid {

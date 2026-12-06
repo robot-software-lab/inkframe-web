@@ -1,4 +1,4 @@
-import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.7";
+import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.8";
 
 const WIDTH = 480;
 const HEIGHT = 720;
@@ -23,6 +23,10 @@ let rxBuffer = "";
 let lineWaiters = [];
 let loadedImage = null;
 let ditheredNibbles = null; // Uint8Array(480*720) of 0,1,2,3,5,6
+const thumbCache = new Map(); // id -> Uint8Array(2700)
+let thumbLoadGen = 0;
+
+const PALETTE_BY_IDX = Object.fromEntries(PALETTE.map((c) => [c.idx, c]));
 
 if (!("serial" in navigator)) {
   $("browserWarn").classList.remove("hidden");
@@ -186,7 +190,59 @@ async function refreshStatus() {
   if (mSys) $("stUptime").textContent = `运行时间 ${mSys[1]}`;
 }
 
+function base64ToUint8(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function drawThumbCanvas(id, bytes) {
+  const canvas = document.getElementById(`thumb-${id}`);
+  if (!canvas || !bytes || bytes.length < 2700) return;
+  const ctx = canvas.getContext("2d");
+  const img = ctx.createImageData(60, 90);
+  for (let i = 0; i < 2700; i++) {
+    const b = bytes[i];
+    const c0 = PALETTE_BY_IDX[(b >> 4) & 0x0f] || PALETTE[1];
+    const c1 = PALETTE_BY_IDX[b & 0x0f] || PALETTE[1];
+    const p0 = i * 8;
+    img.data[p0] = c0.r; img.data[p0 + 1] = c0.g; img.data[p0 + 2] = c0.b; img.data[p0 + 3] = 255;
+    img.data[p0 + 4] = c1.r; img.data[p0 + 5] = c1.g; img.data[p0 + 6] = c1.b; img.data[p0 + 7] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+async function loadAlbumThumbs(ids, gen) {
+  for (const id of ids) {
+    if (gen !== thumbLoadGen || !port) return;
+    if (thumbCache.has(id)) {
+      drawThumbCanvas(id, thumbCache.get(id));
+      continue;
+    }
+    try {
+      const lines = await runCommand(`album thumb ${id}`, 2500, /^THUMB END /);
+      if (gen !== thumbLoadGen) return;
+      const ok = lines.some((l) => l.includes("err=ESP_OK"));
+      if (!ok) continue;
+      const b64 = lines
+        .filter((l) => l.startsWith("THUMB DATA "))
+        .map((l) => l.slice(11).trim())
+        .join("");
+      if (!b64) continue;
+      const bytes = base64ToUint8(b64);
+      if (bytes.length >= 2700) {
+        thumbCache.set(id, bytes);
+        drawThumbCanvas(id, bytes);
+      }
+    } catch {
+      return;
+    }
+  }
+}
+
 async function reloadAlbum() {
+  const gen = ++thumbLoadGen;
   const lines = await runCommand("album ls", 1500, /^\{"ok":/);
   const jsonLine = lines.find((l) => l.trim().startsWith("{"));
   const listEl = $("albumList");
@@ -206,9 +262,12 @@ async function reloadAlbum() {
     const kb = item.size_kb ? `${item.size_kb} KB` : (item.bytes ? `${Math.round(item.bytes / 1024)} KB` : "");
     return `
       <div class="album-item ${isCur ? "active-photo" : ""}">
-        <div class="album-meta">
-          <strong>#${item.id} ${item.name || "photo"} ${isCur ? "· 当前显示" : ""}</strong>
-          <small>${kb} · ${item.passes || 1} pass</small>
+        <div class="album-left">
+          <canvas id="thumb-${item.id}" class="album-thumb" width="60" height="90"></canvas>
+          <div class="album-meta">
+            <strong>#${item.id} ${item.name || "photo"} ${isCur ? "· 当前显示" : ""}</strong>
+            <small>${kb} · ${item.passes || 1} pass</small>
+          </div>
         </div>
         <div class="btn-group">
           <button class="btn btn-ghost btn-sm" data-act="prev" data-id="${item.id}">黑白快切</button>
@@ -223,17 +282,22 @@ async function reloadAlbum() {
     btn.addEventListener("click", async () => {
       const id = btn.dataset.id;
       const act = btn.dataset.act;
+      thumbLoadGen++; // pause background thumb loading during user command
       if (act === "show") {
         await sendLine(`album show ${id} 0`);
       } else if (act === "prev") {
         await sendLine(`album show ${id} 1`);
       } else if (act === "del") {
         if (!confirm(`确定删除照片 #${id}？`)) return;
+        thumbCache.delete(Number(id));
         await runCommand(`album del ${id}`, 1200, /album_mgr_delete/);
         await reloadAlbum();
       }
     });
   });
+
+  // Paint cached thumbs immediately & fetch remaining in background
+  loadAlbumThumbs(items.map((i) => i.id), gen);
 }
 
 async function refreshAll() {
