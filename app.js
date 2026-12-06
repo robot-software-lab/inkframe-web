@@ -1,4 +1,4 @@
-import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.1";
+import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.2";
 
 const WIDTH = 480;
 const HEIGHT = 720;
@@ -542,7 +542,7 @@ $("btnStartFlash").addEventListener("click", async () => {
       if (!r.ok) throw new Error(`下载 ${part.path} 失败 (HTTP ${r.status})`);
       const buf = new Uint8Array(await r.arrayBuffer());
       logTerm.writeLine(`[GitHub] 已下载 ${part.name}: ${buf.length} bytes`);
-      fileArray.push({ data: uint8ToBinaryString(buf), address: part.address });
+      fileArray.push({ data: buf, address: part.address });
     }
 
     $("flashStatusText").textContent = "请在弹窗中选择设备 USB 串口...";
