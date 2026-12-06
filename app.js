@@ -1,4 +1,4 @@
-import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.8";
+import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.9";
 
 const WIDTH = 480;
 const HEIGHT = 720;
@@ -221,8 +221,12 @@ async function loadAlbumThumbs(ids, gen) {
       continue;
     }
     try {
-      const lines = await runCommand(`album thumb ${id}`, 2500, /^THUMB END /);
+      const lines = await runCommand(`album thumb ${id}`, 2500, /^(THUMB END |Usage:)/);
       if (gen !== thumbLoadGen) return;
+      if (lines.some((l) => l.startsWith("Usage:"))) {
+        appendLog("[缩略图] 当前固件版本不支持 album thumb，请升级至 fw-v0.10.18+\n");
+        return;
+      }
       const ok = lines.some((l) => l.includes("err=ESP_OK"));
       if (!ok) continue;
       const b64 = lines
@@ -406,6 +410,7 @@ function uint8ToBase64(bytes) {
 
 async function uploadPhotoViaSerial() {
   if (!port || !ditheredNibbles) return;
+  thumbLoadGen++; // pause background thumb fetching during upload
   // Pack in Spectra 6 panel column-major order: x = WIDTH-1..0, y = 0..HEIGHT-2 step 2
   const packed = new Uint8Array((WIDTH * HEIGHT) / 2);
   let pos = 0;
