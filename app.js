@@ -1,9 +1,10 @@
-import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.9";
+import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.8.0";
 
 const WIDTH = 480;
 const HEIGHT = 720;
 
 // Spectra 6 hardware indices: 0=Black, 1=White, 2=Yellow, 3=Red, 5=Blue, 6=Green
+const HW6_INKS = [0, 1, 2, 3, 5, 6];
 const PALETTE = [
   { idx: 0, r: 22,  g: 22,  b: 24  }, // Black
   { idx: 1, r: 242, g: 242, b: 238 }, // White
@@ -12,6 +13,72 @@ const PALETTE = [
   { idx: 5, r: 34,  g: 85,  b: 175 }, // Blue
   { idx: 6, r: 42,  g: 138, b: 72  }, // Green
 ];
+
+// 4K-calibrated D65 CIELAB palette for 30-Color Pure-W (22 unique physical colors: 6 base + 4x4 W-steps)
+const LAB30_RAW = [
+  // W0 (Pass 5 = 0)
+  [17.535,   8.953,  -6.512], [100.000,  0.000,   0.000], [97.157, -21.391, 92.982],
+  [38.073,  49.654,  32.739], [ 53.521, 20.044, -62.900], [54.738, -23.221, 11.278],
+  // W4 (Pass 5 = 1)
+  [52.921,  12.617,  -1.181], [100.000,  0.000,   0.000], [97.152, -21.438, 93.368],
+  [51.073,  47.611,  36.753], [ 83.332,  1.124, -21.036], [70.367, -26.357, 30.312],
+  // W8 (Pass 5 = 2)
+  [62.395,  16.463,   3.797], [100.000,  0.000,   0.000], [97.156, -21.410, 93.092],
+  [63.753,  40.107,  42.054], [ 90.761, -0.129, -12.223], [78.964, -26.283, 40.487],
+  // W12 (Pass 5 = 3)
+  [78.444,  10.768,   5.946], [100.000,  0.000,   0.000], [97.156, -21.402, 93.027],
+  [69.152,  34.930,  48.622], [ 93.954, -0.831,  -9.136], [83.927, -26.134, 44.863],
+  // W18 (Pass 5 = 4)
+  [89.852,   4.647,   6.183], [100.000,  0.000,   0.000], [97.159, -21.377, 92.820],
+  [71.961,  32.316,  48.081], [ 95.416,  0.349,  -6.008], [85.803, -25.419, 47.710],
+];
+
+function labToSrgb(L, a, b) {
+  const fy = (L + 16) / 116;
+  const fx = a / 500 + fy;
+  const fz = fy - b / 200;
+  const f3 = (t) => (t > 0.20689655 ? t * t * t : (t - 16 / 116) / 7.787);
+  const X = 0.95047 * f3(fx);
+  const Y = 1.00000 * f3(fy);
+  const Z = 1.08883 * f3(fz);
+  const linToSrgb = (c) => {
+    const v = Math.max(0, Math.min(1, c));
+    return Math.round((v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055) * 255);
+  };
+  return [
+    linToSrgb( 3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z),
+    linToSrgb(-0.9692660 * X + 1.8760108 * Y + 0.0415560 * Z),
+    linToSrgb( 0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z),
+  ];
+}
+
+const PURE_W_PALETTE = [];
+for (let i = 0; i < 30; i++) {
+  const base = i % 6;
+  const wStep = Math.floor(i / 6);
+  if (wStep > 0 && (base === 1 || base === 2)) continue; // skip W/Y duplicates
+  const [L, a, b] = LAB30_RAW[i];
+  const [r, g, bRgb] = labToSrgb(L, a, b);
+  PURE_W_PALETTE.push({ p0: HW6_INKS[base], p5: wStep, L, a, b, r, g, bRgb });
+}
+
+const SRGB_TO_LIN = new Float32Array(256);
+for (let i = 0; i < 256; i++) {
+  const u = i / 255;
+  SRGB_TO_LIN[i] = u <= 0.04045 ? u / 12.92 : Math.pow((u + 0.055) / 1.055, 2.4);
+}
+
+function rgbToLab(r, g, b) {
+  const rl = SRGB_TO_LIN[Math.max(0, Math.min(255, Math.round(r)))];
+  const gl = SRGB_TO_LIN[Math.max(0, Math.min(255, Math.round(g)))];
+  const bl = SRGB_TO_LIN[Math.max(0, Math.min(255, Math.round(b)))];
+  const x = (0.4124564 * rl + 0.3575761 * gl + 0.1804375 * bl) / 0.95047;
+  const y = (0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl);
+  const z = (0.0193339 * rl + 0.1191920 * gl + 0.9503041 * bl) / 1.08883;
+  const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = f(x), fy = f(y), fz = f(z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -22,7 +89,8 @@ let readLoopActive = false;
 let rxBuffer = "";
 let lineWaiters = [];
 let loadedImage = null;
-let ditheredNibbles = null; // Uint8Array(480*720) of 0,1,2,3,5,6
+let ditheredP0 = null; // Uint8Array(480*720) Pass 0 (0,1,2,3,5,6)
+let ditheredP5 = null; // Uint8Array(480*720) Pass 5 (0..4)
 const thumbCache = new Map(); // id -> Uint8Array(2700)
 let thumbLoadGen = 0;
 
@@ -62,7 +130,7 @@ function setConnectedUI(connected) {
     "btnWifiScan", "btnWifiSet", "btnWifiAdd", "btnWifiList",
     "btnWifiAp", "btnScreenQr", "btnTfLs", "btnReboot", "btnCliSend", "btnHwReset"
   ].forEach((id) => ($(id).disabled = !connected));
-  $("btnUploadPhoto").disabled = !(connected && ditheredNibbles);
+  $("btnUploadPhoto").disabled = !(connected && ditheredP0 && ditheredP5);
 }
 
 async function connectSerial() {
@@ -309,13 +377,14 @@ async function refreshAll() {
   await reloadAlbum();
 }
 
-// Image processing & Floyd-Steinberg Spectra 6 dithering
-function nearestPalette(r, g, b) {
-  let best = PALETTE[0];
+// Image processing: Unsharp Mask + 30-Color Pure-W CIELAB Serpentine Floyd-Steinberg
+function nearestPureWLab(L, a, b) {
+  let best = PURE_W_PALETTE[0];
   let bestD = Infinity;
-  for (const c of PALETTE) {
-    const dr = r - c.r, dg = g - c.g, db = b - c.b;
-    const d = dr * dr * 0.30 + dg * dg * 0.59 + db * db * 0.11;
+  for (let k = 0; k < PURE_W_PALETTE.length; k++) {
+    const c = PURE_W_PALETTE[k];
+    const dL = L - c.L, da = a - c.a, db = b - c.b;
+    const d = dL * dL * 1.15 + da * da + db * db;
     if (d < bestD) { bestD = d; best = c; }
   }
   return best;
@@ -338,68 +407,99 @@ function renderAndDither() {
   srcCtx.drawImage(loadedImage, dx, dy, dw, dh);
 
   const imgData = srcCtx.getImageData(0, 0, WIDTH, HEIGHT);
-  const px = new Float32Array(imgData.data.length);
-  for (let i = 0; i < imgData.data.length; i++) px[i] = imgData.data[i];
+  const src = imgData.data;
 
+  // 1) Gentle Unsharp Mask (3x3 box blur, amount 0.35) for crisp eyes/hair/details on E-Ink
+  const sharp = new Uint8ClampedArray(src.length);
+  for (let y = 0; y < HEIGHT; y++) {
+    const ym = Math.max(0, y - 1), yp = Math.min(HEIGHT - 1, y + 1);
+    for (let x = 0; x < WIDTH; x++) {
+      const xm = Math.max(0, x - 1), xp = Math.min(WIDTH - 1, x + 1);
+      const i = (y * WIDTH + x) * 4;
+      for (let ch = 0; ch < 3; ch++) {
+        const blur = (
+          src[(ym * WIDTH + xm) * 4 + ch] + src[(ym * WIDTH + x) * 4 + ch] + src[(ym * WIDTH + xp) * 4 + ch] +
+          src[(y  * WIDTH + xm) * 4 + ch] + src[i + ch]                    + src[(y  * WIDTH + xp) * 4 + ch] +
+          src[(yp * WIDTH + xm) * 4 + ch] + src[(yp * WIDTH + x) * 4 + ch] + src[(yp * WIDTH + xp) * 4 + ch]
+        ) / 9;
+        sharp[i + ch] = src[i + ch] + (src[i + ch] - blur) * 0.35;
+      }
+      sharp[i + 3] = 255;
+    }
+  }
+
+  // 2) Convert sharpened image to CIELAB float buffer (with subtle L* gamut lift for reflective glass)
+  const labL = new Float32Array(WIDTH * HEIGHT);
+  const labA = new Float32Array(WIDTH * HEIGHT);
+  const labB = new Float32Array(WIDTH * HEIGHT);
+  for (let p = 0; p < WIDTH * HEIGHT; p++) {
+    const [L, a, b] = rgbToLab(sharp[p * 4], sharp[p * 4 + 1], sharp[p * 4 + 2]);
+    // Map [0..100] -> [17.5..100] glass dynamic range & gentle +10% chroma vibrancy
+    labL[p] = 17.5 + L * 0.825;
+    labA[p] = a * 1.10;
+    labB[p] = b * 1.10;
+  }
+
+  // 3) Serpentine Floyd-Steinberg in CIELAB with error clamping (zero diagonal worms, zero edge halos)
   const outImg = einkCtx.createImageData(WIDTH, HEIGHT);
-  const nibbles = new Uint8Array(WIDTH * HEIGHT);
+  const p0 = new Uint8Array(WIDTH * HEIGHT);
+  const p5 = new Uint8Array(WIDTH * HEIGHT);
+  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
   for (let y = 0; y < HEIGHT; y++) {
-    for (let x = 0; x < WIDTH; x++) {
-      const i = (y * WIDTH + x) * 4;
-      const oldR = Math.max(0, Math.min(255, px[i]));
-      const oldG = Math.max(0, Math.min(255, px[i + 1]));
-      const oldB = Math.max(0, Math.min(255, px[i + 2]));
-      const c = nearestPalette(oldR, oldG, oldB);
+    const rev = (y & 1) === 1;
+    const xStart = rev ? WIDTH - 1 : 0;
+    const xEnd = rev ? -1 : WIDTH;
+    const xStep = rev ? -1 : 1;
+    for (let x = xStart; x !== xEnd; x += xStep) {
+      const idx = y * WIDTH + x;
+      const oldL = clamp(labL[idx], 17.5, 100);
+      const oldA = clamp(labA[idx], -90, 90);
+      const oldB = clamp(labB[idx], -90, 100);
+      const c = nearestPureWLab(oldL, oldA, oldB);
 
-      nibbles[y * WIDTH + x] = c.idx;
-      outImg.data[i] = c.r;
-      outImg.data[i + 1] = c.g;
-      outImg.data[i + 2] = c.b;
-      outImg.data[i + 3] = 255;
+      p0[idx] = c.p0;
+      p5[idx] = c.p5;
+      const oi = idx * 4;
+      outImg.data[oi] = c.r;
+      outImg.data[oi + 1] = c.g;
+      outImg.data[oi + 2] = c.bRgb;
+      outImg.data[oi + 3] = 255;
 
-      const er = oldR - c.r, eg = oldG - c.g, eb = oldB - c.b;
+      // Clamp diffused error to avoid halos around high-contrast edges
+      const eL = clamp(oldL - c.L, -28, 28) * 0.85;
+      const eA = clamp(oldA - c.a, -36, 36) * 0.85;
+      const eB = clamp(oldB - c.b, -36, 36) * 0.85;
       const diffuse = (nx, ny, w) => {
         if (nx < 0 || nx >= WIDTH || ny >= HEIGHT) return;
-        const j = (ny * WIDTH + nx) * 4;
-        px[j] += er * w;
-        px[j + 1] += eg * w;
-        px[j + 2] += eb * w;
+        const j = ny * WIDTH + nx;
+        labL[j] += eL * w;
+        labA[j] += eA * w;
+        labB[j] += eB * w;
       };
-      diffuse(x + 1, y, 7 / 16);
-      diffuse(x - 1, y + 1, 3 / 16);
-      diffuse(x, y + 1, 5 / 16);
-      diffuse(x + 1, y + 1, 1 / 16);
+      diffuse(x + xStep, y,     7 / 16);
+      diffuse(x - xStep, y + 1, 3 / 16);
+      diffuse(x,         y + 1, 5 / 16);
+      diffuse(x + xStep, y + 1, 1 / 16);
     }
   }
   einkCtx.putImageData(outImg, 0, 0);
-  ditheredNibbles = nibbles;
+  ditheredP0 = p0;
+  ditheredP5 = p5;
   $("btnUploadPhoto").disabled = !port;
 }
 
-// PackBits RLE matching firmware rle_read_cb
-function packBitsRle(raw) {
-  const out = [];
-  let i = 0;
-  while (i < raw.length) {
-    if (i + 1 < raw.length && raw[i] === raw[i + 1]) {
-      let run = 2;
-      while (i + run < raw.length && run < 129 && raw[i + run] === raw[i]) run++;
-      out.push(257 - run, raw[i]);
-      i += run;
-    } else {
-      const start = i;
-      let lit = 1;
-      while (i + lit < raw.length && lit < 128) {
-        if (i + lit + 1 < raw.length && raw[i + lit] === raw[i + lit + 1]) break;
-        lit++;
-      }
-      out.push(lit - 1);
-      for (let k = 0; k < lit; k++) out.push(raw[start + k]);
-      i += lit;
+function packColumnMajor(nibbles) {
+  const packed = new Uint8Array((WIDTH * HEIGHT) / 2);
+  let pos = 0;
+  for (let x = WIDTH - 1; x >= 0; x--) {
+    for (let y = 0; y < HEIGHT; y += 2) {
+      const a = nibbles[y * WIDTH + x] & 0x0f;
+      const b = nibbles[(y + 1) * WIDTH + x] & 0x0f;
+      packed[pos++] = (a << 4) | b;
     }
   }
-  return new Uint8Array(out);
+  return packed;
 }
 
 function uint8ToBase64(bytes) {
@@ -409,54 +509,58 @@ function uint8ToBase64(bytes) {
 }
 
 async function uploadPhotoViaSerial() {
-  if (!port || !ditheredNibbles) return;
+  if (!port || !ditheredP0 || !ditheredP5) return;
   thumbLoadGen++; // pause background thumb fetching during upload
-  // Pack in Spectra 6 panel column-major order: x = WIDTH-1..0, y = 0..HEIGHT-2 step 2
-  const packed = new Uint8Array((WIDTH * HEIGHT) / 2);
-  let pos = 0;
-  for (let x = WIDTH - 1; x >= 0; x--) {
-    for (let y = 0; y < HEIGHT; y += 2) {
-      const p0 = ditheredNibbles[y * WIDTH + x] & 0x0f;
-      const p1 = ditheredNibbles[(y + 1) * WIDTH + x] & 0x0f;
-      packed[pos++] = (p0 << 4) | p1;
-    }
-  }
+  const packed0 = packColumnMajor(ditheredP0);
+  const packed5 = packColumnMajor(ditheredP5);
+  const totalBytes = packed0.length + packed5.length;
   const name = ($("photoName").value || "web_photo").replace(/\s+/g, "_");
   const showAfter = $("chkShowAfter").checked ? 1 : 0;
 
   $("btnUploadPhoto").disabled = true;
   $("uploadProgWrap").classList.remove("hidden");
   $("uploadProgBar").style.width = "0%";
-  $("uploadProgText").textContent = `准备上传 ${(packed.length / 1024).toFixed(1)} KB 图像数据...`;
+  $("uploadProgText").textContent = `准备上传 30 色 Pure-W 双通道 (${(totalBytes / 1024).toFixed(1)} KB)...`;
 
   try {
-    const beginLines = await runCommand(`up begin ${name} 1 1`, 2000, /^UP BEGIN /);
+    const beginLines = await runCommand(`up begin ${name} 2 1`, 2000, /^UP BEGIN /);
     if (!beginLines.some((l) => l.includes("err=ESP_OK"))) {
       throw new Error("up begin 失败: " + beginLines.join(" "));
     }
 
     const CHUNK = 510; // divisible by 3 -> 680 base64 chars
-    for (let off = 0; off < packed.length; off += CHUNK) {
-      const slice = packed.subarray(off, Math.min(off + CHUNK, packed.length));
-      const b64 = uint8ToBase64(slice);
-      const res = await runCommand(`up data ${b64}`, 3000, /^UP (OK|ERR)/);
-      if (!res.some((l) => l.startsWith("UP OK"))) {
-        throw new Error("分片写入失败: " + res.join(" "));
+    let sent = 0;
+    const sendPlane = async (plane, label) => {
+      for (let off = 0; off < plane.length; off += CHUNK) {
+        const slice = plane.subarray(off, Math.min(off + CHUNK, plane.length));
+        const b64 = uint8ToBase64(slice);
+        const res = await runCommand(`up data ${b64}`, 3000, /^UP (OK|ERR)/);
+        if (!res.some((l) => l.startsWith("UP OK"))) {
+          throw new Error(`${label} 分片写入失败: ` + res.join(" "));
+        }
+        sent += slice.length;
+        const pct = Math.min(100, Math.round((sent / totalBytes) * 100));
+        $("uploadProgBar").style.width = `${pct}%`;
+        $("uploadProgText").textContent = `上传中 (${label}) ${pct}%`;
       }
-      const pct = Math.min(100, Math.round(((off + slice.length) / packed.length) * 100));
-      $("uploadProgBar").style.width = `${pct}%`;
-      $("uploadProgText").textContent = `上传中 ${pct}% (${off + slice.length}/${packed.length} B)`;
+    };
+
+    await sendPlane(packed0, "Pass 0 六色基底");
+    const passRes = await runCommand("up pass 5", 2000, /^UP PASS /);
+    if (!passRes.some((l) => l.includes("err=ESP_OK"))) {
+      throw new Error("up pass 5 失败: " + passRes.join(" "));
     }
+    await sendPlane(packed5, "Pass 5 30色 Pure-W");
 
     $("uploadProgText").textContent = showAfter
-      ? "写入完成，正在全彩刷新屏幕（约 20 秒）..."
+      ? "写入完成，正在 30 色全彩刷新屏幕（约 22 秒）..."
       : "正在保存...";
     await runCommand(
       `up end ${showAfter}`,
-      showAfter ? 30000 : 4000,
+      showAfter ? 32000 : 4000,
       showAfter ? /^UP SHOW / : /^UP END /
     );
-    $("uploadProgText").textContent = showAfter ? "上传并刷新完成！" : "上传并保存完成！";
+    $("uploadProgText").textContent = showAfter ? "30 色上传并刷新完成！" : "30 色上传并保存完成！";
     await reloadAlbum();
   } catch (e) {
     $("uploadProgText").textContent = "上传失败: " + e.message;
