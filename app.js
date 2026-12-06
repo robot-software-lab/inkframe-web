@@ -1,4 +1,4 @@
-import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.2";
+import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.3";
 
 const WIDTH = 480;
 const HEIGHT = 720;
@@ -69,10 +69,13 @@ async function connectSerial() {
   try {
     port = await navigator.serial.requestPort();
     await port.open({ baudRate: 115200 });
+    await port.setSignals({ dataTerminalReady: true, requestToSend: true });
     writer = port.writable.getWriter();
     readLoopActive = true;
     setConnectedUI(true);
+    appendLog("[WebSerial] 串口已连接 (115200, DTR=1, RTS=1)\n");
     startReadLoop();
+    await new Promise((r) => setTimeout(r, 150));
     await refreshAll();
   } catch (err) {
     appendLog(`[WebSerial] 连接失败: ${err.message}\n`);
