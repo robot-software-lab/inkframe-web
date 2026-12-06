@@ -1,16 +1,16 @@
 {
-  "latest": "fw-v0.10.16",
+  "latest": "fw-v0.10.17",
   "releases": [
     {
-      "version": "fw-v0.10.16",
+      "version": "fw-v0.10.17",
       "date": "2026-12-06",
-      "notes": "修复串口传图与 album show 前未清除打断标志的问题，支持任意时刻按键打断与 80 帧 LUT4 去残影快切",
+      "notes": "开机自动刷新当前相册照片（支持随时按 BOOT 键打断）、彻底移除原厂 HueLeaf 内嵌网页/白屏/旋转遗留逻辑（省 86KB Flash）",
       "chip": "ESP32-C5HF4",
       "parts": [
-        { "name": "Bootloader", "address": 8192, "path": "firmware/fw-v0.10.16/bootloader.bin" },
-        { "name": "Partition Table", "address": 32768, "path": "firmware/fw-v0.10.16/partition-table.bin" },
-        { "name": "OTA Data", "address": 65536, "path": "firmware/fw-v0.10.16/ota_data_initial.bin" },
-        { "name": "InkFrame App", "address": 131072, "path": "firmware/fw-v0.10.16/inkframe.bin" }
+        { "name": "Bootloader", "address": 8192, "path": "firmware/fw-v0.10.17/bootloader.bin" },
+        { "name": "Partition Table", "address": 32768, "path": "firmware/fw-v0.10.17/partition-table.bin" },
+        { "name": "OTA Data", "address": 65536, "path": "firmware/fw-v0.10.17/ota_data_initial.bin" },
+        { "name": "InkFrame App", "address": 131072, "path": "firmware/fw-v0.10.17/inkframe.bin" }
       ]
     }
   ]
