@@ -570,7 +570,7 @@ $("btnStartFlash").addEventListener("click", async () => {
         $("flashProgText").textContent = `[${partName}] ${pct}% (${written}/${total})`;
       },
     });
-    await esploader.hardReset();
+    await esploader.after("hard_reset");
     $("flashProgBar").style.width = "100%";
     $("flashProgText").textContent = "烧录完成 (100%)";
     $("flashStatusText").textContent = `${rel.version} 全量烧录完成，设备已自动重启！`;
