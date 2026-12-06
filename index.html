@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>墨兜 InkFrame Web 助手 — USB 串口控制台 & 固件烧录</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">E6</div>
+        <div>
+          <h1>墨兜 InkFrame Web 助手</h1>
+          <p class="subtitle">浏览器 USB 串口直连 · 传图 · 相册管理 · Wi-Fi 配网 · 固件烧录</p>
+        </div>
+      </div>
+      <div class="conn-controls">
+        <span id="connPill" class="pill pill-offline">未连接</span>
+        <button id="btnConnect" class="btn btn-primary">连接设备 (USB)</button>
+        <button id="btnRefreshStatus" class="btn btn-ghost" disabled>刷新状态</button>
+      </div>
+    </header>
+
+    <div id="browserWarn" class="banner-warn hidden">
+      当前浏览器不支持 WebSerial API。请使用桌面版 <strong>Chrome</strong> 或 <strong>Edge</strong> 浏览器打开本页面。
+    </div>
+
+    <section class="status-strip">
+      <div class="stat-card">
+        <span class="stat-label">固件版本</span>
+        <strong id="stVer">—</strong>
+        <small id="stSlot">槽位 —</small>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">电池状态</span>
+        <strong id="stBat">—</strong>
+        <small id="stChg">—</small>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Wi-Fi 网络</span>
+        <strong id="stWifi">—</strong>
+        <small id="stIp">—</small>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">TF 存储卡</span>
+        <strong id="stTf">—</strong>
+        <small id="stUptime">—</small>
+      </div>
+    </section>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="album">相册与传图</button>
+      <button class="tab" data-tab="wifi">Wi-Fi 与设备</button>
+      <button class="tab" data-tab="flash">USB 固件烧录</button>
+      <button class="tab" data-tab="console">串口终端</button>
+    </nav>
+
+    <main>
+      <!-- TAB 1: ALBUM & UPLOAD -->
+      <section id="tab-album" class="tab-panel active">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h2>上传图片到相框</h2>
+              <span class="badge">480 × 720 · Spectra 6</span>
+            </div>
+            <label class="dropzone" id="dropzone">
+              <input type="file" id="imgInput" accept="image/*" hidden />
+              <div class="dropzone-text">
+                <strong>点击选择图片</strong> 或拖拽图片到此处
+                <small>支持 JPG / PNG / WebP / HEIC（浏览器本地完成六色抖动，不上传任何服务器）</small>
+              </div>
+            </label>
+
+            <div class="form-row">
+              <label>缩放模式
+                <select id="fitMode">
+                  <option value="cover">铺满裁剪 (Cover)</option>
+                  <option value="contain">完整留白 (Contain)</option>
+                </select>
+              </label>
+              <label>照片名称
+                <input type="text" id="photoName" value="web_photo" maxlength="24" />
+              </label>
+            </div>
+
+            <div class="preview-pair">
+              <div class="preview-box">
+                <span>原图裁剪</span>
+                <canvas id="srcCanvas" width="480" height="720"></canvas>
+              </div>
+              <div class="preview-box">
+                <span>墨水屏六色抖动预览</span>
+                <canvas id="einkCanvas" width="480" height="720"></canvas>
+              </div>
+            </div>
+
+            <div class="upload-actions">
+              <label class="checkbox">
+                <input type="checkbox" id="chkShowAfter" checked />
+                上传完成后立即显示
+              </label>
+              <button id="btnUploadPhoto" class="btn btn-primary" disabled>通过 USB 上传</button>
+            </div>
+
+            <div id="uploadProgWrap" class="prog-wrap hidden">
+              <div class="prog-bar"><div id="uploadProgBar" class="prog-fill"></div></div>
+              <small id="uploadProgText">准备中...</small>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>设备相册列表</h2>
+              <div class="btn-group">
+                <button id="btnNextPhoto" class="btn btn-accent" disabled>下一张 (可打断)</button>
+                <button id="btnReloadAlbum" class="btn btn-ghost" disabled>刷新列表</button>
+              </div>
+            </div>
+            <div id="albumList" class="album-list empty-state">
+              请先连接设备 USB 串口以读取相册列表
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: WIFI & DEVICE -->
+      <section id="tab-wifi" class="tab-panel">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h2>Wi-Fi 配网</h2>
+              <button id="btnWifiScan" class="btn btn-ghost" disabled>扫描附近 Wi-Fi</button>
+            </div>
+            <div class="form-stack">
+              <label>Wi-Fi 名称 (SSID)
+                <input type="text" id="wifiSsid" placeholder="输入或从下方扫描结果选择" />
+              </label>
+              <label>密码 (无密码可留空)
+                <input type="password" id="wifiPass" placeholder="Wi-Fi 密码" />
+              </label>
+              <div class="btn-group">
+                <button id="btnWifiSet" class="btn btn-primary" disabled>设为主 Wi-Fi 并连接</button>
+                <button id="btnWifiAdd" class="btn btn-ghost" disabled>添加为备用热点</button>
+              </div>
+            </div>
+            <div id="wifiScanOut" class="mono-box">点击「扫描附近 Wi-Fi」或连接设备后查看已保存网络。</div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>设备快捷操作</h2>
+            </div>
+            <div class="action-grid">
+              <button id="btnWifiList" class="btn btn-ghost" disabled>查看已保存 Wi-Fi</button>
+              <button id="btnWifiAp" class="btn btn-ghost" disabled>切换到 SoftAP 热点</button>
+              <button id="btnScreenQr" class="btn btn-ghost" disabled>屏幕显示配网二维码</button>
+              <button id="btnTfLs" class="btn btn-ghost" disabled>查看 TF 卡文件</button>
+              <button id="btnReboot" class="btn btn-danger" disabled>重启设备</button>
+            </div>
+            <div id="deviceOut" class="mono-box">操作输出将显示在这里...</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: USB FIRMWARE FLASHER -->
+      <section id="tab-flash" class="tab-panel">
+        <div class="card">
+          <div class="card-head">
+            <h2>ESP32-C5 USB 固件烧录 (esptool-js)</h2>
+            <span class="badge">波特率 460800 · DIO · 4MB</span>
+          </div>
+          <p class="hint">
+            直接通过浏览器 USB 串口烧录本地编译的 <code>.bin</code> 固件（无需安装 Python 或 ESP-IDF）。若当前已连接串口调试，点击开始烧录时会自动释放端口。
+          </p>
+
+          <div class="flash-grid">
+            <label class="file-field">
+              <span><strong>App 固件</strong> (<code>inkframe.bin</code> @ <code>0x20000</code>) *必选</span>
+              <input type="file" id="binApp" accept=".bin" />
+            </label>
+            <label class="file-field">
+              <span>Bootloader (<code>bootloader.bin</code> @ <code>0x2000</code>) 可选</span>
+              <input type="file" id="binBoot" accept=".bin" />
+            </label>
+            <label class="file-field">
+              <span>分区表 (<code>partition-table.bin</code> @ <code>0x8000</code>) 可选</span>
+              <input type="file" id="binPart" accept=".bin" />
+            </label>
+            <label class="file-field">
+              <span>OTA Data (<code>ota_data_initial.bin</code> @ <code>0x10000</code>) 可选</span>
+              <input type="file" id="binOta" accept=".bin" />
+            </label>
+          </div>
+
+          <div class="upload-actions">
+            <button id="btnStartFlash" class="btn btn-primary">选择串口并开始烧录</button>
+            <span id="flashStatusText" class="muted">仅更新固件选 <code>inkframe.bin</code> 即可；首次全量烧录可选齐 4 个文件。</span>
+          </div>
+
+          <div id="flashProgWrap" class="prog-wrap hidden">
+            <div class="prog-bar"><div id="flashProgBar" class="prog-fill"></div></div>
+            <small id="flashProgText">0%</small>
+          </div>
+
+          <pre id="flashLog" class="console-log"></pre>
+        </div>
+      </section>
+
+      <!-- TAB 4: SERIAL CONSOLE -->
+      <section id="tab-console" class="tab-panel">
+        <div class="card">
+          <div class="card-head">
+            <h2>USB 串口调试终端</h2>
+            <button id="btnClearLog" class="btn btn-ghost">清空日志</button>
+          </div>
+          <pre id="serialLog" class="console-log tall"></pre>
+          <form id="cliForm" class="cli-form">
+            <input type="text" id="cliInput" placeholder="输入命令，例如: help, status, album ls, tf ls" autocomplete="off" />
+            <button type="submit" class="btn btn-primary" id="btnCliSend" disabled>发送</button>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
