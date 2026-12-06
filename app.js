@@ -1,4 +1,4 @@
-import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.8.0";
+import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.8.1";
 
 const WIDTH = 480;
 const HEIGHT = 720;
@@ -570,9 +570,58 @@ async function uploadPhotoViaSerial() {
   }
 }
 
+// Preset sample gallery (15 curated high-res photos)
+const SAMPLE_PHOTOS = [
+  { file: "01_vangogh_irises.jpg",    title: "梵高鸢尾花" },
+  { file: "02_monet_waterlilies.jpg", title: "莫奈睡莲" },
+  { file: "03_hokusai_fuji.jpg",      title: "赤富士浮世绘" },
+  { file: "04_kyoto_torii.jpg",       title: "京都鸟居" },
+  { file: "05_cherry_blossom.jpg",    title: "春日樱花" },
+  { file: "06_ginger_cat.jpg",        title: "橘猫特写" },
+  { file: "07_golden_retriever.jpg",  title: "金毛肖像" },
+  { file: "08_tulips_garden.jpg",     title: "郁金香花海" },
+  { file: "09_alps_sunset.jpg",       title: "雪山日落" },
+  { file: "10_santorini_ocean.jpg",   title: "圣托里尼" },
+  { file: "11_venice_canal.jpg",      title: "威尼斯小镇" },
+  { file: "12_autumn_maple.jpg",      title: "秋日红枫" },
+  { file: "13_aurora_borealis.jpg",   title: "北欧极光" },
+  { file: "14_latte_coffee.jpg",      title: "咖啡拉花" },
+  { file: "15_paris_eiffel.jpg",      title: "埃菲尔铁塔" },
+];
+
+function initSampleGallery() {
+  const strip = $("sampleGallery");
+  if (!strip) return;
+  strip.innerHTML = SAMPLE_PHOTOS.map(
+    (s, i) => `
+      <button type="button" class="sample-card" data-idx="${i}" title="${s.title}">
+        <img src="samples/${s.file}" alt="${s.title}" loading="lazy" />
+        <span>${s.title}</span>
+      </button>
+    `
+  ).join("");
+  strip.querySelectorAll(".sample-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      const s = SAMPLE_PHOTOS[Number(card.dataset.idx)];
+      strip.querySelectorAll(".sample-card").forEach((c) => c.classList.remove("selected"));
+      card.classList.add("selected");
+      $("photoName").value = s.file.replace(/\.[^.]+$/, "").slice(0, 20);
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        loadedImage = img;
+        renderAndDither();
+      };
+      img.src = `samples/${s.file}`;
+    });
+  });
+}
+initSampleGallery();
+
 // File drag/drop & selection
 function handleImageFile(file) {
   if (!file) return;
+  document.querySelectorAll(".sample-card").forEach((c) => c.classList.remove("selected"));
   $("photoName").value = file.name.replace(/\.[^.]+$/, "").slice(0, 20) || "web_photo";
   const img = new Image();
   img.onload = () => {

@@ -203,6 +203,50 @@ body {
 .dropzone-text strong { display: block; margin-bottom: 4px; }
 .dropzone-text small { color: var(--muted); }
 
+.sample-section { margin-bottom: 14px; }
+.sample-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.84rem;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.sample-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+.sample-card {
+  flex: 0 0 74px;
+  border: 2px solid var(--border);
+  border-radius: 8px;
+  background: #faf9f5;
+  padding: 3px;
+  cursor: pointer;
+  text-align: center;
+  transition: 0.15s ease;
+}
+.sample-card:hover { border-color: var(--ink); }
+.sample-card.selected { border-color: var(--accent); background: #eff6ff; }
+.sample-card img {
+  width: 100%;
+  height: 92px;
+  object-fit: cover;
+  border-radius: 5px;
+  display: block;
+}
+.sample-card span {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--muted);
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .form-row {
   display: grid;
   grid-template-columns: 1fr 1fr;

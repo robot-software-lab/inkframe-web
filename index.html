@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>墨兜 InkFrame Web 助手 — USB 串口控制台 & 固件烧录</title>
-  <link rel="stylesheet" href="style.css?v=0.8.0" />
+  <link rel="stylesheet" href="style.css?v=0.8.1" />
 </head>
 <body>
   <div class="app-shell">
@@ -69,10 +69,18 @@
             <label class="dropzone" id="dropzone">
               <input type="file" id="imgInput" accept="image/*" hidden />
               <div class="dropzone-text">
-                <strong>点击选择图片</strong> 或拖拽图片到此处
-                <small>支持 JPG / PNG / WebP / HEIC（浏览器本地完成六色抖动，不上传任何服务器）</small>
+                <strong>点击选择本地图片</strong> 或拖拽图片到此处
+                <small>支持 JPG / PNG / WebP（浏览器本地完成 30 色 Pure-W 渲染，不上传任何服务器）</small>
               </div>
             </label>
+
+            <div class="sample-section">
+              <div class="sample-head">
+                <span>或选择预置精选图库 (15 张)</span>
+                <small class="muted">点击直接预览并上传</small>
+              </div>
+              <div id="sampleGallery" class="sample-strip"></div>
+            </div>
 
             <div class="form-row">
               <label>缩放模式
@@ -221,6 +229,6 @@
     </main>
   </div>
 
-  <script type="module" src="app.js?v=0.8.0"></script>
+  <script type="module" src="app.js?v=0.8.1"></script>
 </body>
 </html>
