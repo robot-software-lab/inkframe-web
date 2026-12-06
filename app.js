@@ -1,4 +1,4 @@
-import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.8.1";
+import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.8.2";
 
 const WIDTH = 480;
 const HEIGHT = 720;
@@ -91,6 +91,7 @@ let lineWaiters = [];
 let loadedImage = null;
 let ditheredP0 = null; // Uint8Array(480*720) Pass 0 (0,1,2,3,5,6)
 let ditheredP5 = null; // Uint8Array(480*720) Pass 5 (0..4)
+let uploadQueue = [];  // [{ key, name, file?, src? }]
 const thumbCache = new Map(); // id -> Uint8Array(2700)
 let thumbLoadGen = 0;
 
@@ -130,7 +131,31 @@ function setConnectedUI(connected) {
     "btnWifiScan", "btnWifiSet", "btnWifiAdd", "btnWifiList",
     "btnWifiAp", "btnScreenQr", "btnTfLs", "btnReboot", "btnCliSend", "btnHwReset"
   ].forEach((id) => ($(id).disabled = !connected));
-  $("btnUploadPhoto").disabled = !(connected && ditheredP0 && ditheredP5);
+  updateUploadButtonState();
+}
+
+function updateUploadButtonState() {
+  const n = uploadQueue.length;
+  const btn = $("btnUploadPhoto");
+  if (n > 1) {
+    btn.textContent = `批量上传 (${n} 张)`;
+    btn.disabled = !port;
+  } else if (n === 1 || (ditheredP0 && ditheredP5)) {
+    btn.textContent = "通过 USB 上传";
+    btn.disabled = !port;
+  } else {
+    btn.textContent = "通过 USB 上传";
+    btn.disabled = true;
+  }
+  const sum = $("queueSummary");
+  if (sum) {
+    if (n > 0) {
+      sum.classList.remove("hidden");
+      sum.textContent = `已加入上传队列：${n} 张（${uploadQueue.slice(0, 4).map((q) => q.name).join("、")}${n > 4 ? ` 等 ${n} 张` : ""}）`;
+    } else {
+      sum.classList.add("hidden");
+    }
+  }
 }
 
 async function connectSerial() {
@@ -486,7 +511,7 @@ function renderAndDither() {
   einkCtx.putImageData(outImg, 0, 0);
   ditheredP0 = p0;
   ditheredP5 = p5;
-  $("btnUploadPhoto").disabled = !port;
+  updateUploadButtonState();
 }
 
 function packColumnMajor(nibbles) {
@@ -508,65 +533,115 @@ function uint8ToBase64(bytes) {
   return btoa(bin);
 }
 
-async function uploadPhotoViaSerial() {
-  if (!port || !ditheredP0 || !ditheredP5) return;
-  thumbLoadGen++; // pause background thumb fetching during upload
-  const packed0 = packColumnMajor(ditheredP0);
-  const packed5 = packColumnMajor(ditheredP5);
+function loadImageElement(item) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    let objUrl = null;
+    img.onload = () => {
+      if (objUrl) URL.revokeObjectURL(objUrl);
+      resolve(img);
+    };
+    img.onerror = (e) => {
+      if (objUrl) URL.revokeObjectURL(objUrl);
+      reject(new Error(`加载图片 ${item.name} 失败`));
+    };
+    if (item.file) {
+      objUrl = URL.createObjectURL(item.file);
+      img.src = objUrl;
+    } else {
+      img.src = item.src;
+    }
+  });
+}
+
+async function uploadSinglePrepared(name, p0, p5, showAfter, progressCb) {
+  const packed0 = packColumnMajor(p0);
+  const packed5 = packColumnMajor(p5);
   const totalBytes = packed0.length + packed5.length;
-  const name = ($("photoName").value || "web_photo").replace(/\s+/g, "_");
-  const showAfter = $("chkShowAfter").checked ? 1 : 0;
+
+  const beginLines = await runCommand(`up begin ${name} 2 1`, 2000, /^UP BEGIN /);
+  if (!beginLines.some((l) => l.includes("err=ESP_OK"))) {
+    throw new Error("up begin 失败: " + beginLines.join(" "));
+  }
+
+  const CHUNK = 510;
+  let sent = 0;
+  const sendPlane = async (plane, label) => {
+    for (let off = 0; off < plane.length; off += CHUNK) {
+      const slice = plane.subarray(off, Math.min(off + CHUNK, plane.length));
+      const b64 = uint8ToBase64(slice);
+      const res = await runCommand(`up data ${b64}`, 3000, /^UP (OK|ERR)/);
+      if (!res.some((l) => l.startsWith("UP OK"))) {
+        throw new Error(`${label} 分片写入失败: ` + res.join(" "));
+      }
+      sent += slice.length;
+      progressCb(Math.min(100, Math.round((sent / totalBytes) * 100)), label);
+    }
+  };
+
+  await sendPlane(packed0, "Pass 0");
+  const passRes = await runCommand("up pass 5", 2000, /^UP PASS /);
+  if (!passRes.some((l) => l.includes("err=ESP_OK"))) {
+    throw new Error("up pass 5 失败: " + passRes.join(" "));
+  }
+  await sendPlane(packed5, "Pass 5");
+
+  await runCommand(
+    `up end ${showAfter}`,
+    showAfter ? 32000 : 4000,
+    showAfter ? /^UP SHOW / : /^UP END /
+  );
+}
+
+async function uploadPhotoViaSerial() {
+  if (!port) return;
+  const queue = uploadQueue.length > 0
+    ? uploadQueue.slice()
+    : (ditheredP0 && ditheredP5 ? [{ name: ($("photoName").value || "web_photo").replace(/\s+/g, "_"), preRendered: true }] : []);
+  if (!queue.length) return;
+
+  thumbLoadGen++; // pause background thumb fetching during upload
+  const showLast = $("chkShowAfter").checked ? 1 : 0;
 
   $("btnUploadPhoto").disabled = true;
   $("uploadProgWrap").classList.remove("hidden");
   $("uploadProgBar").style.width = "0%";
-  $("uploadProgText").textContent = `准备上传 30 色 Pure-W 双通道 (${(totalBytes / 1024).toFixed(1)} KB)...`;
 
   try {
-    const beginLines = await runCommand(`up begin ${name} 2 1`, 2000, /^UP BEGIN /);
-    if (!beginLines.some((l) => l.includes("err=ESP_OK"))) {
-      throw new Error("up begin 失败: " + beginLines.join(" "));
-    }
+    for (let idx = 0; idx < queue.length; idx++) {
+      const item = queue[idx];
+      const isLast = idx === queue.length - 1;
+      const cleanName = (queue.length === 1 ? ($("photoName").value || item.name) : item.name)
+        .replace(/[^a-zA-Z0-9_\-.]/g, "_")
+        .slice(0, 22) || `web_${idx + 1}`;
 
-    const CHUNK = 510; // divisible by 3 -> 680 base64 chars
-    let sent = 0;
-    const sendPlane = async (plane, label) => {
-      for (let off = 0; off < plane.length; off += CHUNK) {
-        const slice = plane.subarray(off, Math.min(off + CHUNK, plane.length));
-        const b64 = uint8ToBase64(slice);
-        const res = await runCommand(`up data ${b64}`, 3000, /^UP (OK|ERR)/);
-        if (!res.some((l) => l.startsWith("UP OK"))) {
-          throw new Error(`${label} 分片写入失败: ` + res.join(" "));
-        }
-        sent += slice.length;
-        const pct = Math.min(100, Math.round((sent / totalBytes) * 100));
-        $("uploadProgBar").style.width = `${pct}%`;
-        $("uploadProgText").textContent = `上传中 (${label}) ${pct}%`;
+      if (!item.preRendered) {
+        $("uploadProgText").textContent = `[${idx + 1}/${queue.length}] 正在渲染 30 色 Pure-W: ${cleanName}...`;
+        loadedImage = await loadImageElement(item);
+        renderAndDither();
+        await new Promise((r) => setTimeout(r, 15)); // let canvas paint
       }
-    };
 
-    await sendPlane(packed0, "Pass 0 六色基底");
-    const passRes = await runCommand("up pass 5", 2000, /^UP PASS /);
-    if (!passRes.some((l) => l.includes("err=ESP_OK"))) {
-      throw new Error("up pass 5 失败: " + passRes.join(" "));
+      const showNow = isLast ? showLast : 0;
+      await uploadSinglePrepared(cleanName, ditheredP0, ditheredP5, showNow, (pct, label) => {
+        const overall = Math.round(((idx + pct / 100) / queue.length) * 100);
+        $("uploadProgBar").style.width = `${overall}%`;
+        $("uploadProgText").textContent =
+          `[${idx + 1}/${queue.length}] 上传 ${cleanName} (${label}) ${pct}%`;
+      });
+      if (isLast && showNow) {
+        $("uploadProgText").textContent = `全部 ${queue.length} 张上传完成并已刷新！`;
+      }
     }
-    await sendPlane(packed5, "Pass 5 30色 Pure-W");
-
-    $("uploadProgText").textContent = showAfter
-      ? "写入完成，正在 30 色全彩刷新屏幕（约 22 秒）..."
-      : "正在保存...";
-    await runCommand(
-      `up end ${showAfter}`,
-      showAfter ? 32000 : 4000,
-      showAfter ? /^UP SHOW / : /^UP END /
-    );
-    $("uploadProgText").textContent = showAfter ? "30 色上传并刷新完成！" : "30 色上传并保存完成！";
+    $("uploadProgBar").style.width = "100%";
+    $("uploadProgText").textContent = `批量上传完成（共 ${queue.length} 张）！`;
     await reloadAlbum();
   } catch (e) {
     $("uploadProgText").textContent = "上传失败: " + e.message;
     try { await sendLine("up abort"); } catch {}
   } finally {
-    $("btnUploadPhoto").disabled = false;
+    updateUploadButtonState();
   }
 }
 
@@ -589,6 +664,15 @@ const SAMPLE_PHOTOS = [
   { file: "15_paris_eiffel.jpg",      title: "埃菲尔铁塔" },
 ];
 
+function syncSampleSelectionUI() {
+  const keys = new Set(uploadQueue.map((q) => q.key));
+  document.querySelectorAll(".sample-card").forEach((card) => {
+    const s = SAMPLE_PHOTOS[Number(card.dataset.idx)];
+    card.classList.toggle("selected", keys.has("sample:" + s.file));
+  });
+  updateUploadButtonState();
+}
+
 function initSampleGallery() {
   const strip = $("sampleGallery");
   if (!strip) return;
@@ -601,38 +685,69 @@ function initSampleGallery() {
     `
   ).join("");
   strip.querySelectorAll(".sample-card").forEach((card) => {
-    card.addEventListener("click", () => {
+    card.addEventListener("click", async () => {
       const s = SAMPLE_PHOTOS[Number(card.dataset.idx)];
-      strip.querySelectorAll(".sample-card").forEach((c) => c.classList.remove("selected"));
-      card.classList.add("selected");
-      $("photoName").value = s.file.replace(/\.[^.]+$/, "").slice(0, 20);
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.onload = () => {
-        loadedImage = img;
+      const key = "sample:" + s.file;
+      const existIdx = uploadQueue.findIndex((q) => q.key === key);
+      if (existIdx >= 0) {
+        uploadQueue.splice(existIdx, 1);
+      } else {
+        const name = s.file.replace(/\.[^.]+$/, "").slice(0, 20);
+        const item = { key, name, src: `samples/${s.file}` };
+        uploadQueue.push(item);
+        $("photoName").value = name;
+        loadedImage = await loadImageElement(item);
         renderAndDither();
-      };
-      img.src = `samples/${s.file}`;
+      }
+      syncSampleSelectionUI();
     });
+  });
+
+  $("btnSelectAllSamples")?.addEventListener("click", async () => {
+    for (const s of SAMPLE_PHOTOS) {
+      const key = "sample:" + s.file;
+      if (!uploadQueue.some((q) => q.key === key)) {
+        uploadQueue.push({
+          key,
+          name: s.file.replace(/\.[^.]+$/, "").slice(0, 20),
+          src: `samples/${s.file}`,
+        });
+      }
+    }
+    syncSampleSelectionUI();
+    if (uploadQueue.length > 0) {
+      $("photoName").value = uploadQueue[0].name;
+      loadedImage = await loadImageElement(uploadQueue[0]);
+      renderAndDither();
+    }
+  });
+
+  $("btnClearQueue")?.addEventListener("click", () => {
+    uploadQueue = [];
+    syncSampleSelectionUI();
   });
 }
 initSampleGallery();
 
-// File drag/drop & selection
-function handleImageFile(file) {
-  if (!file) return;
-  document.querySelectorAll(".sample-card").forEach((c) => c.classList.remove("selected"));
-  $("photoName").value = file.name.replace(/\.[^.]+$/, "").slice(0, 20) || "web_photo";
-  const img = new Image();
-  img.onload = () => {
-    loadedImage = img;
-    renderAndDither();
-    URL.revokeObjectURL(img.src);
-  };
-  img.src = URL.createObjectURL(file);
+// File drag/drop & selection (supports single & multi-file batch!)
+async function handleImageFiles(fileList) {
+  const files = Array.from(fileList || []).filter((f) => f && f.type.startsWith("image/"));
+  if (!files.length) return;
+  for (const f of files) {
+    const name = f.name.replace(/\.[^.]+$/, "").slice(0, 20) || "web_photo";
+    uploadQueue.push({ key: `file:${f.name}:${f.size}:${Date.now()}:${Math.random()}`, name, file: f });
+  }
+  const last = uploadQueue[uploadQueue.length - 1];
+  $("photoName").value = last.name;
+  loadedImage = await loadImageElement(last);
+  renderAndDither();
+  syncSampleSelectionUI();
 }
 
-$("imgInput").addEventListener("change", (e) => handleImageFile(e.target.files[0]));
+$("imgInput").addEventListener("change", (e) => {
+  handleImageFiles(e.target.files);
+  e.target.value = "";
+});
 $("fitMode").addEventListener("change", renderAndDither);
 const dz = $("dropzone");
 dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.style.borderColor = "#1a1a18"; });
@@ -640,7 +755,7 @@ dz.addEventListener("dragleave", () => { dz.style.borderColor = ""; });
 dz.addEventListener("drop", (e) => {
   e.preventDefault();
   dz.style.borderColor = "";
-  if (e.dataTransfer.files[0]) handleImageFile(e.dataTransfer.files[0]);
+  if (e.dataTransfer.files?.length) handleImageFiles(e.dataTransfer.files);
 });
 
 // Button bindings

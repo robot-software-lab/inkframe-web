@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>墨兜 InkFrame Web 助手 — USB 串口控制台 & 固件烧录</title>
-  <link rel="stylesheet" href="style.css?v=0.8.1" />
+  <link rel="stylesheet" href="style.css?v=0.8.2" />
 </head>
 <body>
   <div class="app-shell">
@@ -67,19 +67,23 @@
               <span class="badge">480 × 720 · 30 色 Pure-W</span>
             </div>
             <label class="dropzone" id="dropzone">
-              <input type="file" id="imgInput" accept="image/*" hidden />
+              <input type="file" id="imgInput" accept="image/*" multiple hidden />
               <div class="dropzone-text">
-                <strong>点击选择本地图片</strong> 或拖拽图片到此处
+                <strong>点击选择本地图片（支持多选）</strong> 或拖拽多张图片到此处
                 <small>支持 JPG / PNG / WebP（浏览器本地完成 30 色 Pure-W 渲染，不上传任何服务器）</small>
               </div>
             </label>
 
             <div class="sample-section">
               <div class="sample-head">
-                <span>或选择预置精选图库 (15 张)</span>
-                <small class="muted">点击直接预览并上传</small>
+                <span>或勾选预置精选图库 (15 张)</span>
+                <div class="btn-group">
+                  <button type="button" id="btnSelectAllSamples" class="btn btn-ghost btn-sm">全选 15 张</button>
+                  <button type="button" id="btnClearQueue" class="btn btn-ghost btn-sm">清空已选</button>
+                </div>
               </div>
               <div id="sampleGallery" class="sample-strip"></div>
+              <div id="queueSummary" class="queue-summary hidden"></div>
             </div>
 
             <div class="form-row">
@@ -108,7 +112,7 @@
             <div class="upload-actions">
               <label class="checkbox">
                 <input type="checkbox" id="chkShowAfter" checked />
-                上传完成后立即显示
+                上传完成后立即显示最后一张
               </label>
               <button id="btnUploadPhoto" class="btn btn-primary" disabled>通过 USB 上传</button>
             </div>
@@ -229,6 +233,6 @@
     </main>
   </div>
 
-  <script type="module" src="app.js?v=0.8.1"></script>
+  <script type="module" src="app.js?v=0.8.2"></script>
 </body>
 </html>
