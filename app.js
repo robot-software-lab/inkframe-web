@@ -1,4 +1,4 @@
-import { ESPLoader, Transport } from "./vendor/esptool-js.js";
+import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.1";
 
 const WIDTH = 480;
 const HEIGHT = 720;
