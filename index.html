@@ -169,35 +169,27 @@
       <section id="tab-flash" class="tab-panel">
         <div class="card">
           <div class="card-head">
-            <h2>ESP32-C5 USB 固件烧录 (esptool-js)</h2>
-            <span class="badge">波特率 460800 · DIO · 4MB</span>
+            <h2>ESP32-C5 在线固件烧录 (GitHub 直连)</h2>
+            <span class="badge">全量 4 分区刷写 · 支持出厂/官方固件直接升级</span>
           </div>
           <p class="hint">
-            直接通过浏览器 USB 串口烧录本地编译的 <code>.bin</code> 固件（无需安装 Python 或 ESP-IDF）。若当前已连接串口调试，点击开始烧录时会自动释放端口。
+            自动从 GitHub 仓库下载最新 InkFrame 固件（包含 Bootloader、分区表、OTA 引导与主程序），无需本地文件、无需 Python/ESP-IDF，直接将原厂/官方固件刷写为我们的 InkFrame 固件。若当前已连接串口调试，点击开始烧录时会自动释放端口。
           </p>
 
-          <div class="flash-grid">
-            <label class="file-field">
-              <span><strong>App 固件</strong> (<code>inkframe.bin</code> @ <code>0x20000</code>) *必选</span>
-              <input type="file" id="binApp" accept=".bin" />
+          <div class="form-row" style="margin: 14px 0;">
+            <label>选择 GitHub 固件版本
+              <select id="fwVersionSelect">
+                <option value="">正在从 GitHub 加载版本列表...</option>
+              </select>
             </label>
-            <label class="file-field">
-              <span>Bootloader (<code>bootloader.bin</code> @ <code>0x2000</code>) 可选</span>
-              <input type="file" id="binBoot" accept=".bin" />
-            </label>
-            <label class="file-field">
-              <span>分区表 (<code>partition-table.bin</code> @ <code>0x8000</code>) 可选</span>
-              <input type="file" id="binPart" accept=".bin" />
-            </label>
-            <label class="file-field">
-              <span>OTA Data (<code>ota_data_initial.bin</code> @ <code>0x10000</code>) 可选</span>
-              <input type="file" id="binOta" accept=".bin" />
-            </label>
+            <div style="display:flex; flex-direction:column; justify-content:flex-end;">
+              <small id="fwReleaseNotes" class="muted">加载中...</small>
+            </div>
           </div>
 
           <div class="upload-actions">
-            <button id="btnStartFlash" class="btn btn-primary">选择串口并开始烧录</button>
-            <span id="flashStatusText" class="muted">仅更新固件选 <code>inkframe.bin</code> 即可；首次全量烧录可选齐 4 个文件。</span>
+            <button id="btnStartFlash" class="btn btn-primary" disabled>从 GitHub 下载并烧录固件</button>
+            <span id="flashStatusText" class="muted">将全量烧录 Bootloader (0x2000)、分区表 (0x8000)、OTA Data (0x10000)、App (0x20000)</span>
           </div>
 
           <div id="flashProgWrap" class="prog-wrap hidden">

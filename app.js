@@ -466,24 +466,52 @@ $("cliForm").addEventListener("submit", async (e) => {
   await sendLine(cmd);
 });
 
-// USB Flasher via esptool-js
-function fileToBinaryString(file) {
-  return new Promise((resolve, reject) => {
-    const fr = new FileReader();
-    fr.onload = () => {
-      const bytes = new Uint8Array(fr.result);
-      let s = "";
-      for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
-      resolve(s);
-    };
-    fr.onerror = reject;
-    fr.readAsArrayBuffer(file);
-  });
+// USB Flasher via esptool-js (GitHub direct download only)
+let firmwareManifest = null;
+
+async function loadFirmwareManifest() {
+  const sel = $("fwVersionSelect");
+  const notes = $("fwReleaseNotes");
+  try {
+    const resp = await fetch(`firmware/manifest.json?t=${Date.now()}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    firmwareManifest = await resp.json();
+    const list = firmwareManifest.releases || [];
+    if (!list.length) throw new Error("暂无可用固件版本");
+    sel.innerHTML = list
+      .map((r) => `<option value="${r.version}">${r.version} (${r.date}) · ${r.chip}</option>`)
+      .join("");
+    sel.value = firmwareManifest.latest || list[0].version;
+    updateSelectedReleaseNotes();
+    $("btnStartFlash").disabled = !("serial" in navigator);
+  } catch (e) {
+    sel.innerHTML = `<option value="">加载失败: ${e.message}</option>`;
+    notes.textContent = "无法获取 GitHub 固件列表，请刷新页面重试";
+    $("btnStartFlash").disabled = true;
+  }
+}
+
+function updateSelectedReleaseNotes() {
+  if (!firmwareManifest) return;
+  const ver = $("fwVersionSelect").value;
+  const rel = (firmwareManifest.releases || []).find((r) => r.version === ver);
+  $("fwReleaseNotes").textContent = rel ? `更新说明: ${rel.notes}` : "";
+}
+
+$("fwVersionSelect").addEventListener("change", updateSelectedReleaseNotes);
+loadFirmwareManifest();
+
+function uint8ToBinaryString(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return s;
 }
 
 $("btnStartFlash").addEventListener("click", async () => {
-  const fApp = $("binApp").files[0];
-  if (!fApp) return alert("请先选择 inkframe.bin 固件文件");
+  if (!firmwareManifest) return;
+  const ver = $("fwVersionSelect").value;
+  const rel = (firmwareManifest.releases || []).find((r) => r.version === ver);
+  if (!rel) return alert("未找到选中的固件版本");
   if (port) await disconnectSerial();
 
   const flashLog = $("flashLog");
@@ -497,9 +525,22 @@ $("btnStartFlash").addEventListener("click", async () => {
   $("btnStartFlash").disabled = true;
   $("flashProgWrap").classList.remove("hidden");
   $("flashProgBar").style.width = "0%";
+  $("flashProgText").textContent = "正在从 GitHub 下载固件...";
+  $("flashStatusText").textContent = `正在下载 ${rel.version} 全部 4 个分区镜像...`;
 
   let flashPort = null;
   try {
+    const fileArray = [];
+    for (const part of rel.parts) {
+      logTerm.writeLine(`[GitHub] 下载 ${part.name} (0x${part.address.toString(16)}) <- ${part.path}`);
+      const r = await fetch(part.path);
+      if (!r.ok) throw new Error(`下载 ${part.path} 失败 (HTTP ${r.status})`);
+      const buf = new Uint8Array(await r.arrayBuffer());
+      logTerm.writeLine(`[GitHub] 已下载 ${part.name}: ${buf.length} bytes`);
+      fileArray.push({ data: uint8ToBinaryString(buf), address: part.address });
+    }
+
+    $("flashStatusText").textContent = "请在弹窗中选择设备 USB 串口...";
     flashPort = await navigator.serial.requestPort();
     const transport = new Transport(flashPort, true);
     const esploader = new ESPLoader({
@@ -509,16 +550,7 @@ $("btnStartFlash").addEventListener("click", async () => {
     });
     await esploader.main();
 
-    const fileArray = [{ data: await fileToBinaryString(fApp), address: 0x20000 }];
-    const optFiles = [
-      [$("binBoot").files[0], 0x2000],
-      [$("binPart").files[0], 0x8000],
-      [$("binOta").files[0], 0x10000],
-    ];
-    for (const [f, addr] of optFiles) {
-      if (f) fileArray.push({ data: await fileToBinaryString(f), address: addr });
-    }
-
+    $("flashStatusText").textContent = `正在全量烧录 ${rel.version} ...`;
     await esploader.writeFlash({
       fileArray,
       flashSize: "4MB",
@@ -526,14 +558,17 @@ $("btnStartFlash").addEventListener("click", async () => {
       flashFreq: "80m",
       eraseAll: false,
       compress: true,
-      reportProgress: (_idx, written, total) => {
+      reportProgress: (idx, written, total) => {
+        const partName = rel.parts[idx]?.name || `Part ${idx + 1}`;
         const pct = Math.round((written / total) * 100);
         $("flashProgBar").style.width = `${pct}%`;
-        $("flashProgText").textContent = `${pct}% (${written}/${total})`;
+        $("flashProgText").textContent = `[${partName}] ${pct}% (${written}/${total})`;
       },
     });
     await esploader.hardReset();
-    $("flashStatusText").textContent = "烧录完成，设备已重启！";
+    $("flashProgBar").style.width = "100%";
+    $("flashProgText").textContent = "烧录完成 (100%)";
+    $("flashStatusText").textContent = `${rel.version} 全量烧录完成，设备已自动重启！`;
   } catch (e) {
     logTerm.writeLine(`[ERROR] ${e.message}`);
     $("flashStatusText").textContent = "烧录失败: " + e.message;

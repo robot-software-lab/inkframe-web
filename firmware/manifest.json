@@ -1,0 +1,17 @@
+{
+  "latest": "fw-v0.10.15",
+  "releases": [
+    {
+      "version": "fw-v0.10.15",
+      "date": "2026-12-06",
+      "notes": "支持任意时刻按键硬复位打断刷新、80帧 LUT4 黑白快切优化、USB 串口传图与相册删除",
+      "chip": "ESP32-C5HF4",
+      "parts": [
+        { "name": "Bootloader", "address": 8192, "path": "firmware/fw-v0.10.15/bootloader.bin" },
+        { "name": "Partition Table", "address": 32768, "path": "firmware/fw-v0.10.15/partition-table.bin" },
+        { "name": "OTA Data", "address": 65536, "path": "firmware/fw-v0.10.15/ota_data_initial.bin" },
+        { "name": "InkFrame App", "address": 131072, "path": "firmware/fw-v0.10.15/inkframe.bin" }
+      ]
+    }
+  ]
+}
