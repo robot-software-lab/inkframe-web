@@ -1,4 +1,4 @@
-import { ESPLoader, Transport } from "https://unpkg.com/esptool-js@0.4.5/bundle.js";
+import { ESPLoader, Transport } from "./vendor/esptool-js.js";
 
 const WIDTH = 480;
 const HEIGHT = 720;
