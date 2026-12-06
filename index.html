@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>墨兜 InkFrame Web 助手 — USB 串口控制台 & 固件烧录</title>
-  <link rel="stylesheet" href="style.css?v=0.7.4" />
+  <link rel="stylesheet" href="style.css?v=0.7.5" />
 </head>
 <body>
   <div class="app-shell">
@@ -206,7 +206,10 @@
         <div class="card">
           <div class="card-head">
             <h2>USB 串口调试终端</h2>
-            <button id="btnClearLog" class="btn btn-ghost">清空日志</button>
+            <div class="btn-group">
+              <button id="btnHwReset" class="btn btn-ghost" disabled>硬件复位 (RTS)</button>
+              <button id="btnClearLog" class="btn btn-ghost">清空日志</button>
+            </div>
           </div>
           <pre id="serialLog" class="console-log tall"></pre>
           <form id="cliForm" class="cli-form">
@@ -218,6 +221,6 @@
     </main>
   </div>
 
-  <script type="module" src="app.js?v=0.7.4"></script>
+  <script type="module" src="app.js?v=0.7.5"></script>
 </body>
 </html>

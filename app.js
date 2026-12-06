@@ -1,4 +1,4 @@
-import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.4";
+import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.5";
 
 const WIDTH = 480;
 const HEIGHT = 720;
@@ -56,7 +56,7 @@ function setConnectedUI(connected) {
   [
     "btnRefreshStatus", "btnNextPhoto", "btnReloadAlbum",
     "btnWifiScan", "btnWifiSet", "btnWifiAdd", "btnWifiList",
-    "btnWifiAp", "btnScreenQr", "btnTfLs", "btnReboot", "btnCliSend"
+    "btnWifiAp", "btnScreenQr", "btnTfLs", "btnReboot", "btnCliSend", "btnHwReset"
   ].forEach((id) => ($(id).disabled = !connected));
   $("btnUploadPhoto").disabled = !(connected && ditheredNibbles);
 }
@@ -466,6 +466,19 @@ $("btnReboot").addEventListener("click", async () => {
 });
 
 $("btnClearLog").addEventListener("click", () => ($("serialLog").textContent = ""));
+$("btnHwReset").addEventListener("click", async () => {
+  if (!port) return;
+  appendLog("\n[WebSerial] 正在执行 RTS 硬件复位...\n");
+  try {
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+    await new Promise((r) => setTimeout(r, 50));
+    await port.setSignals({ dataTerminalReady: false, requestToSend: true });
+    await new Promise((r) => setTimeout(r, 120));
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+  } catch (e) {
+    appendLog(`[WebSerial] 复位失败: ${e.message}\n`);
+  }
+});
 $("cliForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const cmd = $("cliInput").value.trim();
@@ -574,11 +587,18 @@ $("btnStartFlash").addEventListener("click", async () => {
         $("flashProgText").textContent = `[${partName}] ${pct}% (${written}/${total})`;
       },
     });
-    try { await esploader.after("hard_reset"); } catch {}
-    try { await flashPort.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch {}
+    logTerm.writeLine("Hard resetting ESP32-C5 via RTS pulse (EN=0 -> EN=1)...");
+    try {
+      await flashPort.setSignals({ dataTerminalReady: false, requestToSend: false });
+      await new Promise((r) => setTimeout(r, 50));
+      await flashPort.setSignals({ dataTerminalReady: false, requestToSend: true });
+      await new Promise((r) => setTimeout(r, 120));
+      await flashPort.setSignals({ dataTerminalReady: false, requestToSend: false });
+      await new Promise((r) => setTimeout(r, 150));
+    } catch {}
     $("flashProgBar").style.width = "100%";
     $("flashProgText").textContent = "烧录完成 (100%)";
-    $("flashStatusText").textContent = `${rel.version} 全量烧录完成，请重新点击右上角「连接设备 (USB)」！`;
+    $("flashStatusText").textContent = `${rel.version} 全量烧录并硬复位完成！点击右上角「连接设备 (USB)」即可连接。`;
   } catch (e) {
     logTerm.writeLine(`[ERROR] ${e.message}`);
     $("flashStatusText").textContent = "烧录失败: " + e.message;
