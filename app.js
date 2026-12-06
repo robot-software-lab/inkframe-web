@@ -1,4 +1,4 @@
-import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.3";
+import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.4";
 
 const WIDTH = 480;
 const HEIGHT = 720;
@@ -171,10 +171,10 @@ async function refreshStatus() {
     $("stBat").textContent = `${mBat[1]} (${mBat[2]})`;
     $("stChg").textContent = `USB=${mBat[3]} · ${mBat[4].trim()}`;
   }
-  const mWifi = text.match(/Wi-Fi\s*:\s*mode=(\S+)\s+ssid="([^"]*)"\s+ip=(\S+)/);
+  const mWifi = text.match(/Wi-Fi\s*:\s*mode=(\S+)\s+ssid="([^"]*)"\s+ip=([^\s]*)/);
   if (mWifi) {
     $("stWifi").textContent = `${mWifi[1]} · ${mWifi[2] || "(未配置)"}`;
-    $("stIp").textContent = `IP: ${mWifi[3]}`;
+    $("stIp").textContent = mWifi[3] ? `IP: ${mWifi[3]}` : "AP: 192.168.4.1";
   }
   const mTf = text.match(/TF Card\s*:\s*mounted.*total=(\S+)\s+free=(\S+)/);
   if (mTf) {
@@ -187,7 +187,7 @@ async function refreshStatus() {
 }
 
 async function reloadAlbum() {
-  const lines = await runCommand("album ls", 1500, /^\{"count":/);
+  const lines = await runCommand("album ls", 1500, /^\{"ok":/);
   const jsonLine = lines.find((l) => l.trim().startsWith("{"));
   const listEl = $("albumList");
   if (!jsonLine) {
@@ -202,8 +202,8 @@ async function reloadAlbum() {
   }
   listEl.classList.remove("empty-state");
   listEl.innerHTML = items.map((item) => {
-    const isCur = item.id === data.current_id;
-    const kb = item.bytes ? `${Math.round(item.bytes / 1024)} KB` : "";
+    const isCur = item.id === data.active_id;
+    const kb = item.size_kb ? `${item.size_kb} KB` : (item.bytes ? `${Math.round(item.bytes / 1024)} KB` : "");
     return `
       <div class="album-item ${isCur ? "active-photo" : ""}">
         <div class="album-meta">
@@ -537,6 +537,7 @@ $("btnStartFlash").addEventListener("click", async () => {
   $("flashStatusText").textContent = `正在下载 ${rel.version} 全部 4 个分区镜像...`;
 
   let flashPort = null;
+  let transport = null;
   try {
     const fileArray = [];
     for (const part of rel.parts) {
@@ -550,7 +551,7 @@ $("btnStartFlash").addEventListener("click", async () => {
 
     $("flashStatusText").textContent = "请在弹窗中选择设备 USB 串口...";
     flashPort = await navigator.serial.requestPort();
-    const transport = new Transport(flashPort, true);
+    transport = new Transport(flashPort, true);
     const esploader = new ESPLoader({
       transport,
       baudrate: 460800,
@@ -573,14 +574,16 @@ $("btnStartFlash").addEventListener("click", async () => {
         $("flashProgText").textContent = `[${partName}] ${pct}% (${written}/${total})`;
       },
     });
-    await esploader.after("hard_reset");
+    try { await esploader.after("hard_reset"); } catch {}
+    try { await flashPort.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch {}
     $("flashProgBar").style.width = "100%";
     $("flashProgText").textContent = "烧录完成 (100%)";
-    $("flashStatusText").textContent = `${rel.version} 全量烧录完成，设备已自动重启！`;
+    $("flashStatusText").textContent = `${rel.version} 全量烧录完成，请重新点击右上角「连接设备 (USB)」！`;
   } catch (e) {
     logTerm.writeLine(`[ERROR] ${e.message}`);
     $("flashStatusText").textContent = "烧录失败: " + e.message;
   } finally {
+    try { if (transport) await transport.disconnect(); } catch {}
     try { if (flashPort) await flashPort.close(); } catch {}
     $("btnStartFlash").disabled = false;
   }
