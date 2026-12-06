@@ -343,14 +343,13 @@ async function uploadPhotoViaSerial() {
   for (let i = 0; i < packed.length; i++) {
     packed[i] = ((ditheredNibbles[i * 2] & 0x0f) << 4) | (ditheredNibbles[i * 2 + 1] & 0x0f);
   }
-  const rle = packBitsRle(packed);
   const name = ($("photoName").value || "web_photo").replace(/\s+/g, "_");
   const showAfter = $("chkShowAfter").checked ? 1 : 0;
 
   $("btnUploadPhoto").disabled = true;
   $("uploadProgWrap").classList.remove("hidden");
   $("uploadProgBar").style.width = "0%";
-  $("uploadProgText").textContent = `压缩后 ${(rle.length / 1024).toFixed(1)} KB，准备写入...`;
+  $("uploadProgText").textContent = `准备上传 ${(packed.length / 1024).toFixed(1)} KB 图像数据...`;
 
   try {
     const beginLines = await runCommand(`up begin ${name} 1 1`, 2000, /^UP BEGIN /);
@@ -359,21 +358,27 @@ async function uploadPhotoViaSerial() {
     }
 
     const CHUNK = 510; // divisible by 3 -> 680 base64 chars
-    for (let off = 0; off < rle.length; off += CHUNK) {
-      const slice = rle.subarray(off, Math.min(off + CHUNK, rle.length));
+    for (let off = 0; off < packed.length; off += CHUNK) {
+      const slice = packed.subarray(off, Math.min(off + CHUNK, packed.length));
       const b64 = uint8ToBase64(slice);
       const res = await runCommand(`up data ${b64}`, 3000, /^UP (OK|ERR)/);
       if (!res.some((l) => l.startsWith("UP OK"))) {
         throw new Error("分片写入失败: " + res.join(" "));
       }
-      const pct = Math.min(100, Math.round(((off + slice.length) / rle.length) * 100));
+      const pct = Math.min(100, Math.round(((off + slice.length) / packed.length) * 100));
       $("uploadProgBar").style.width = `${pct}%`;
-      $("uploadProgText").textContent = `上传中 ${pct}% (${off + slice.length}/${rle.length} B)`;
+      $("uploadProgText").textContent = `上传中 ${pct}% (${off + slice.length}/${packed.length} B)`;
     }
 
-    $("uploadProgText").textContent = showAfter ? "保存并刷新屏幕中..." : "正在保存...";
-    await runCommand(`up end ${showAfter}`, 4000, /^UP END /);
-    $("uploadProgText").textContent = "上传完成！";
+    $("uploadProgText").textContent = showAfter
+      ? "写入完成，正在全彩刷新屏幕（约 20 秒）..."
+      : "正在保存...";
+    await runCommand(
+      `up end ${showAfter}`,
+      showAfter ? 30000 : 4000,
+      showAfter ? /^UP SHOW / : /^UP END /
+    );
+    $("uploadProgText").textContent = showAfter ? "上传并刷新完成！" : "上传并保存完成！";
     await reloadAlbum();
   } catch (e) {
     $("uploadProgText").textContent = "上传失败: " + e.message;
