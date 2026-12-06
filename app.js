@@ -1,4 +1,4 @@
-import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.6";
+import { ESPLoader, Transport } from "./vendor/esptool-js.js?v=0.7.7";
 
 const WIDTH = 480;
 const HEIGHT = 720;
@@ -342,9 +342,15 @@ function uint8ToBase64(bytes) {
 
 async function uploadPhotoViaSerial() {
   if (!port || !ditheredNibbles) return;
+  // Pack in Spectra 6 panel column-major order: x = WIDTH-1..0, y = 0..HEIGHT-2 step 2
   const packed = new Uint8Array((WIDTH * HEIGHT) / 2);
-  for (let i = 0; i < packed.length; i++) {
-    packed[i] = ((ditheredNibbles[i * 2] & 0x0f) << 4) | (ditheredNibbles[i * 2 + 1] & 0x0f);
+  let pos = 0;
+  for (let x = WIDTH - 1; x >= 0; x--) {
+    for (let y = 0; y < HEIGHT; y += 2) {
+      const p0 = ditheredNibbles[y * WIDTH + x] & 0x0f;
+      const p1 = ditheredNibbles[(y + 1) * WIDTH + x] & 0x0f;
+      packed[pos++] = (p0 << 4) | p1;
+    }
   }
   const name = ($("photoName").value || "web_photo").replace(/\s+/g, "_");
   const showAfter = $("chkShowAfter").checked ? 1 : 0;
